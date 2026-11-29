@@ -63,10 +63,12 @@ public class EbayKleinanzeigenParser : ParserBase
     public override List<Uri> GetAdditionalPages(HtmlDocument document)
     {
         return document.DocumentNode.Descendants("a")
-            .Where(a => HasClass(a, "pagination-page") ||
-                        a.GetAttributeValue("href", "").Contains("/seite:"))
-            .Select(a => ResolveLink(a.GetAttributeValue("href", "")))
-            .Where(uri => uri is not null)
+            .Select(a => (Anchor: a, Uri: ResolveLink(a.GetAttributeValue("href", ""))))
+            .Where(link => link.Uri is not null &&
+                           (HasClass(link.Anchor, "pagination-page") ||
+                            link.Uri.AbsolutePath.Contains("/seite:") ||
+                            link.Uri.AbsolutePath.StartsWith("/s-seite:", StringComparison.Ordinal)))
+            .Select(link => link.Uri)
             .Distinct()
             .ToList();
     }
@@ -139,9 +141,6 @@ public class EbayKleinanzeigenParser : ParserBase
 
     protected override string ParseDescriptionText(HtmlDocument document)
     {
-        return document.DocumentNode
-            .Descendants("p")
-            .SingleOrDefault(div => div.GetAttributeValue("id", "").Contains("viewad-description-text"))?
-            .InnerHtml;
+        return document.GetElementbyId("viewad-description-text")?.InnerHtml;
     }
 }

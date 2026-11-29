@@ -48,10 +48,27 @@ var paging = Html("""
 <a class="pagination-page" href="javascript:alert(1)">Invalid</a>
 """);
 Check(parser.GetAdditionalPages(paging).Count == 2, "Pagination handles both layouts, deduplicates and rejects other origins");
+var modernPaging = Html("""
+<a aria-label="Seite 2 Fahrrad" href="/s-seite:2/fahrrad/k0">2</a>
+<a aria-label="Seite 3 Fahrrad" href="/s-seite:3/fahrrad/k0">3</a>
+<a aria-label="Nächste" href="https://www.kleinanzeigen.de/s-seite:2/fahrrad/k0">Next</a>
+<a href="https://example.org/s-seite:4/fahrrad/k0">Other site</a>
+""");
+Check(parser.GetAdditionalPages(modernPaging).Select(uri => uri.AbsolutePath).SequenceEqual(new[] { "/s-seite:2/fahrrad/k0", "/s-seite:3/fahrrad/k0" }),
+    "Current pagination also handles s-seite paths without the legacy CSS class");
 Check(!parser.ParseLinks(Html("<ul id='srchrslt-adtable'></ul>")).Any(), "Genuinely empty search remains empty");
 Check(parser.Link(Html("<article data-href='https://example.org/s-anzeige/123'></article>").DocumentNode.FirstChild) is null, "Ad links cannot escape the Kleinanzeigen origin");
 var noMetadata = parser.ParseLinks(Html("<ul id='srchrslt-adtable'><article data-adid='789' data-href='/s-anzeige/optional/789-1-1'></article></ul>")).Single();
 Check(noMetadata.Price == "" && noMetadata.CreationDate == "", "Ads without price or date are still returned");
+var legacyDetail = Html("<h1 id='viewad-title'>Example</h1><p id='viewad-description-text'>A real description</p>");
+var descriptionFilter = new Subscription
+{
+    IncludeKeywords = new List<string> { "real description" },
+    ExcludeKeywords = new List<string>()
+};
+Check(parser.IsMatch(legacyDetail, descriptionFilter), "Legacy ad descriptions still satisfy keyword filters");
+var modernDetail = Html("<h1 id='viewad-title'>Example</h1><div id='viewad-description-text' class='break-words'>A real description</div>");
+Check(parser.IsMatch(modernDetail, descriptionFilter), "Astro ad descriptions satisfy keyword filters");
 if (args.Length > 0)
 {
     var live = new HtmlDocument(); live.Load(args[0]);
@@ -61,7 +78,7 @@ if (args.Length > 0)
     Console.WriteLine($"LIVE: {results.Count} ads, {parser.GetAdditionalPages(live).Count} additional pages");
 }
 // A failed detail request must not consume a new ad; the next cycle can retry it.
-var query = new DetailQuery(modern);
+var query = new DetailQuery(modern, modernDetail);
 var memory = new MemoryUrls();
 var notifications = new RecordingNotifications();
 var logger = new LoggerConfiguration().CreateLogger();
@@ -70,7 +87,7 @@ var subscription = new Subscription
 {
     QueryUrl = new Uri("https://www.kleinanzeigen.de/s-test/k0"),
     FirstRunCompleted = true,
-    IncludeKeywords = new List<string>(),
+    IncludeKeywords = new List<string> { "real description" },
     ExcludeKeywords = new List<string>()
 };
 var liveParser = new EbayKleinanzeigenParser(logger, query, new NoErrors());
@@ -103,7 +120,7 @@ sealed class NoErrors : IErrorStatistics
     public void NotifyOnThreshold() { }
 }
 
-sealed class DetailQuery(HtmlDocument search) : IQueryExecutor
+sealed class DetailQuery(HtmlDocument search, HtmlDocument detail) : IQueryExecutor
 {
     public bool DetailAvailable { get; set; }
     public int SearchRequests { get; private set; }
@@ -116,10 +133,7 @@ sealed class DetailQuery(HtmlDocument search) : IQueryExecutor
             SearchRequests++;
             return Task.FromResult(search);
         }
-        if (!DetailAvailable) return Task.FromResult<HtmlDocument>(null);
-        var detail = new HtmlDocument();
-        detail.LoadHtml("<h1 id='viewad-title'>Example</h1><p id='viewad-description-text'>A real description</p>");
-        return Task.FromResult(detail);
+        return Task.FromResult(DetailAvailable ? detail : null);
     }
 }
 
